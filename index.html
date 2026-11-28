@@ -701,6 +701,13 @@
       </div>
 
       <div class="admin-section">
+        <h5>📥 노래 목록 CSV로 내려받기</h5>
+        <div class="form-group">
+          <button class="action-btn" onclick="exportSongsCSV()">CSV 내려받기 (가수 · 제목 · 장르 · 난이도)</button>
+        </div>
+      </div>
+
+      <div class="admin-section">
         <h5>🎵 새 노래 개별 추가</h5>
         <div class="form-group">
           <div class="form-row">
@@ -3165,6 +3172,47 @@
     });
   }
 
+  // 등록된 노래 전체를 CSV로 내려받는다. (검색어·장르 필터는 무시, 정렬은 현재 선택된 순서를 따름)
+  // 헤더(가수/제목/장르/난이도)는 importCSV가 읽는 컬럼명과 같아서, 받은 파일을 그대로 다시 불러올 수도 있다.
+  function exportSongsCSV() {
+    if (songs.length === 0) { alert("내려받을 노래가 없습니다."); return; }
+
+    const list = sortSongList([...songs]);
+    const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const header = ['가수', '제목', '장르', '난이도'].map(q).join(',');
+    const rows = list.map(song => [
+      (song.artist || "").trim(),
+      (song.title || "").trim(),
+      song.genre ? song.genre.trim() : "기타",
+      song.difficulty || 3
+    ].map(q).join(','));
+
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const fileName = `노래책_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.csv`;
+
+    // BOM(\uFEFF): 엑셀에서 열었을 때 한글이 깨지지 않도록
+    const blob = new Blob(["\uFEFF" + [header, ...rows].join("\r\n")], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function sortSongList(list) {
+    if (currentSort === "title") {
+      list.sort((a, b) => customStringCompare(a.title, b.title));
+    } else if (currentSort === "artist") {
+      list.sort((a, b) => customStringCompare(a.artist, b.artist));
+    } else {
+      list.sort((a, b) => b.id - a.id);
+    }
+    return list;
+  }
+
   function generateGenreButtons() {
     const container = document.getElementById("genreContainer");
     container.innerHTML = `<button class="badge ${currentGenre === 'all' ? 'active' : ''}" data-genre="all">전체</button>`;
@@ -3214,13 +3262,7 @@
       return matchGenre && matchSearch;
     });
 
-    if (currentSort === "title") {
-      filteredSongs.sort((a, b) => customStringCompare(a.title, b.title));
-    } else if (currentSort === "artist") {
-      filteredSongs.sort((a, b) => customStringCompare(a.artist, b.artist));
-    } else {
-      filteredSongs.sort((a, b) => b.id - a.id);
-    }
+    sortSongList(filteredSongs);
 
     const songList = document.getElementById("songList");
     songList.innerHTML = "";

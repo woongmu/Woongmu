@@ -7,6 +7,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<!-- 엑셀(XLSX) 라이브러리는 용량이 커서 여기서 싣지 않고, 관리자로 들어왔을 때만 스크립트에서 불러온다 (loadXLSXLib) -->
 
 <style>
   :root {
@@ -693,17 +694,23 @@
       <h4>🛠️ 노래책 관리 (나에게만 보임)</h4>
 
       <div class="admin-section">
-        <h5>📁 엑셀(CSV) 파일로 노래 한 번에 등록</h5>
+        <h5>📁 엑셀(CSV · XLSX) 파일로 노래 한 번에 등록</h5>
         <div class="form-group">
-          <input type="file" id="csvFileInput" accept=".csv">
-          <button class="action-btn import-btn" onclick="importCSV()">파일 불러오기</button>
+          <input type="file" id="songFileInput" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
+          <button class="action-btn import-btn" id="songImportBtn" onclick="importSongFile()">파일 불러오기</button>
+          <div class="media-hint">
+            · 첫 줄에 <b>곡명</b>(또는 제목)과 <b>가수</b>(또는 아티스트) 칸이 있어야 해요.<br>
+            · 장르 · 난이도 · 가사 · 메모 칸이 있으면 함께 불러와요.<br>
+            · 엑셀(XLSX) 파일은 첫 번째 시트를 읽어요.
+          </div>
         </div>
       </div>
 
       <div class="admin-section">
-        <h5>📥 노래 목록 CSV로 내려받기</h5>
-        <div class="form-group">
-          <button class="action-btn" onclick="exportSongsCSV()">CSV 내려받기 (가수 · 제목 · 장르 · 난이도)</button>
+        <h5>📥 노래 목록 내려받기 (가수 · 제목 · 장르 · 난이도)</h5>
+        <div class="form-row">
+          <button class="action-btn" onclick="exportSongs('csv')">CSV 내려받기</button>
+          <button class="action-btn" onclick="exportSongs('xlsx')">엑셀(XLSX) 내려받기</button>
         </div>
       </div>
 
@@ -1118,7 +1125,7 @@
   <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 450px;">
     <h3 class="modal-title">설문 수정</h3>
     <input type="hidden" id="editSurveyId">
-    
+
     <div class="form-group" style="overflow-y:auto;">
       <input type="text" id="editSurveyTitle" placeholder="설문 제목 (예: 방송 일주일간 느낀 점)">
       <input type="text" id="editSurveyDesc" placeholder="안내 문구 (선택)">
@@ -1127,7 +1134,7 @@
         <span>질문 목록</span>
         <button type="button" class="btn-small" onclick="addEditQuestionRow()">➕ 질문 추가</button>
       </div>
-      
+
       <div id="editQuestionList" class="memo-list"></div>
 
       <button class="action-btn" onclick="saveEditedSurvey()" style="margin-top: 15px;">수정 완료</button>
@@ -1289,6 +1296,25 @@
     if (!ms) return "";
     const d = new Date(ms), p = n => String(n).padStart(2, '0');
     return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  // ===== 엑셀(XLSX) 라이브러리 =====
+  // 약 1MB 크기라 시청자 화면에서는 싣지 않는다. 관리자로 들어오면 미리 한 번 불러오고,
+  // 그때 실패했다면 XLSX 버튼을 누를 때 다시 시도한다.
+  const XLSX_LIB_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+  let xlsxLibPromise = null;
+  function loadXLSXLib() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (!xlsxLibPromise) {
+      xlsxLibPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = XLSX_LIB_URL;
+        s.onload = () => window.XLSX ? resolve(window.XLSX) : reject(new Error("엑셀 기능을 불러오지 못했습니다."));
+        s.onerror = () => { s.remove(); reject(new Error("엑셀 기능을 불러오지 못했습니다.\n인터넷 연결을 확인하고 다시 시도해주세요.")); };
+        document.head.appendChild(s);
+      }).catch(e => { xlsxLibPromise = null; throw e; });
+    }
+    return xlsxLibPromise;
   }
 
   // ==========================================
@@ -1468,6 +1494,8 @@
           // 각 탭의 관리자 패널과 [홈] 탭이 나타난다
           document.body.classList.add('is-admin');
           fillMediaForm();
+          // 엑셀(XLSX) 불러오기·내려받기를 바로 쓸 수 있게 미리 준비 (실패하면 버튼을 누를 때 다시 시도)
+          loadXLSXLib().catch(() => {});
           db.ref('streamerData/responses').on('value', (snap) => {
             responses = snap.val() || {};
             renderAdminSurveys();
@@ -1589,7 +1617,7 @@
 
     const qList = document.getElementById('editQuestionList');
     qList.innerHTML = "";
-    
+
     // 기존 질문들 불러오기
     if (s.questions && s.questions.length > 0) {
       s.questions.forEach(q => addEditQuestionRow(q.text, q.id));
@@ -1616,14 +1644,14 @@
     const sid = document.getElementById('editSurveyId').value;
     const title = document.getElementById('editSurveyTitle').value.trim();
     const desc = document.getElementById('editSurveyDesc').value.trim();
-    
+
     if (!title) { alert("설문 제목을 입력해주세요."); return; }
 
     const questions = [];
     document.querySelectorAll('#editQuestionList .q-row').forEach((row, i) => {
       const text = row.querySelector('.q-text').value.trim();
       let qid = row.querySelector('.q-id').value;
-      
+
       if (text) {
         // 기존에 없던 새로 추가된 질문인 경우 새 고유 ID 발급
         if (!qid) qid = "q" + Date.now() + Math.floor(Math.random() * 1000) + i;
@@ -1641,10 +1669,10 @@
 
       saveSurveysToFirebase();
       closeModal('editSurveyModal');
-      
+
       // 화면 갱신
       renderAdminSurveys();
-      renderSurveys(); 
+      renderSurveys();
       showToast("설문이 성공적으로 수정되었습니다.");
     }
   }
@@ -1712,7 +1740,7 @@
       ...s.questions.map(x => (r.answers && r.answers[x.id]) || '')
     ].map(q).join(','));
 
-    const blob = new Blob(["\uFEFF" + [header, ...rows].join("\r\n")], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(["﻿" + [header, ...rows].join("\r\n")], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${s.title}_답변.csv`;
@@ -3132,70 +3160,144 @@
     document.getElementById("editAlbumArtUrl").value = url;
   }
 
-  async function importCSV() {
-    const fileInput = document.getElementById('csvFileInput');
+  // ===== 노래 파일 불러오기 (CSV · XLSX) =====
+  async function importSongFile() {
+    const fileInput = document.getElementById('songFileInput');
+    const btn = document.getElementById('songImportBtn');
     const file = fileInput.files[0];
     if (!file) { alert("파일을 먼저 선택해주세요."); return; }
 
-    Papa.parse(file, {
-      header: true, skipEmptyLines: true,
-      complete: async function(results) {
-        let addedCount = 0;
-        for (let row of results.data) {
-          const title = row['곡명'] || row['제목'] || "";
-          const artist = row['가수'] || row['아티스트'] || "";
-          if (title && artist) {
-            const genre = row['장르'] || "기타";
-            let difficulty = parseInt(row['난이도']) || 3;
-            if (difficulty < 1) difficulty = 1;
-            if (difficulty > 5) difficulty = 5;
+    const ext = (file.name.split('.').pop() || "").toLowerCase();
+    if (!['csv', 'xlsx', 'xls'].includes(ext)) { alert("CSV 또는 엑셀(XLSX) 파일만 불러올 수 있습니다."); return; }
 
-            const lyrics = row['가사'] || "";
-            const memoText = row['메모'] || "";
-            const memos = memoText ? [{ label: "메모", content: memoText }] : [];
+    btn.disabled = true;
+    btn.textContent = "파일 읽는 중... ⏳";
+    try {
+      const rows = ext === 'csv' ? await readCSVRows(file) : await readXLSXRows(file);
+      const added = await addSongsFromRows(rows, (i, total) => {
+        btn.textContent = `노래 추가 중... ${i} / ${total} ⏳`;
+      });
+      if (added === 0) {
+        alert("추가할 노래를 찾지 못했습니다.\n첫 줄에 '곡명'(또는 '제목')과 '가수'(또는 '아티스트') 칸이 있는지 확인해주세요.");
+        return;
+      }
+      saveToFirebase();
+      alert(`${added}곡을 추가하고 앨범 자켓을 연동했습니다. 🎉`);
+      fileInput.value = "";
+    } catch (e) {
+      alert(e.message || "파일을 읽는 중 오류가 발생했습니다.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "파일 불러오기";
+    }
+  }
 
-            const urls = await fetchAlbumArtOptions(title, artist);
-            const albumArtUrl = urls.length > 0 ? urls[0] : "";
-
-            songs.unshift({
-              id: Date.now() + Math.random(), title: title.trim(), artist: artist.trim(),
-              genre: genre.trim(), difficulty, lyrics: lyrics.trim(), memos, albumArt: albumArtUrl
-            });
-            addedCount++;
-          }
-        }
-        saveToFirebase();
-        alert(`${addedCount}곡을 추가하고 앨범 자켓을 연동했습니다. 🎉`);
-        fileInput.value = "";
-      },
-      error: function() { alert("파일을 읽는 중 오류가 발생했습니다."); }
+  function readCSVRows(file) {
+    return new Promise((resolve, reject) => {
+      Papa.parse(file, {
+        header: true, skipEmptyLines: true,
+        complete: (results) => resolve(results.data),
+        error: () => reject(new Error("파일을 읽는 중 오류가 발생했습니다."))
+      });
     });
   }
 
-  // 등록된 노래 전체를 CSV로 내려받는다. (검색어·장르 필터는 무시, 정렬은 현재 선택된 순서를 따름)
-  // 헤더(가수/제목/장르/난이도)는 importCSV가 읽는 컬럼명과 같아서, 받은 파일을 그대로 다시 불러올 수도 있다.
-  function exportSongsCSV() {
+  // 첫 번째 시트를 읽는다. raw:false → 셀에 보이는 글자 그대로 받아서, 숫자로 된 곡명(예: 22)도 문자열로 들어온다
+  async function readXLSXRows(file) {
+    const XLSX = await loadXLSXLib();
+    let wb;
+    try {
+      wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    } catch (e) {
+      throw new Error("엑셀 파일을 읽지 못했습니다.\n파일이 손상되었거나 암호가 걸려 있지 않은지 확인해주세요.");
+    }
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    return sheet ? XLSX.utils.sheet_to_json(sheet, { raw: false, defval: "" }) : [];
+  }
+
+  // 칸 이름 앞뒤 공백·BOM 을 지우고, 값은 모두 앞뒤 공백 없는 문자열로 맞춘다
+  function normalizeSongRow(row) {
+    const out = {};
+    Object.keys(row || {}).forEach(k => {
+      const v = row[k];
+      out[String(k).replace(/^﻿/, '').trim()] = v == null ? "" : String(v).trim();
+    });
+    return out;
+  }
+
+  // 표의 각 줄을 노래로 바꿔 목록 맨 위에 넣는다. 돌려주는 값: 추가된 곡 수
+  async function addSongsFromRows(rows, onProgress) {
+    const valid = rows.map(normalizeSongRow)
+      .filter(r => (r['곡명'] || r['제목']) && (r['가수'] || r['아티스트']));
+
+    const newSongs = [];
+    for (let i = 0; i < valid.length; i++) {
+      const row = valid[i];
+      if (onProgress) onProgress(i + 1, valid.length);
+
+      const title = row['곡명'] || row['제목'];
+      const artist = row['가수'] || row['아티스트'];
+      const difficulty = Math.min(5, Math.max(1, parseInt(row['난이도']) || 3));
+      const memoText = row['메모'] || "";
+      const urls = await fetchAlbumArtOptions(title, artist);
+
+      newSongs.push({
+        id: Date.now() + Math.random(), title, artist,
+        genre: row['장르'] || "기타", difficulty,
+        lyrics: row['가사'] || "",
+        memos: memoText ? [{ label: "메모", content: memoText }] : [],
+        albumArt: urls.length > 0 ? urls[0] : ""
+      });
+    }
+    // 한 줄씩 맨 앞에 넣던 예전 방식과 같은 순서 (파일의 마지막 줄이 목록 맨 위)
+    songs.unshift(...newSongs.reverse());
+    return newSongs.length;
+  }
+
+  // ===== 노래 목록 내려받기 (CSV · XLSX) =====
+  // 등록된 노래 전체를 내려받는다. (검색어·장르 필터는 무시, 정렬은 현재 선택된 순서를 따름)
+  // 머리줄(가수/제목/장르/난이도)은 불러오기가 읽는 칸 이름과 같아서, 받은 파일을 그대로 다시 불러올 수도 있다.
+  async function exportSongs(format) {
     if (songs.length === 0) { alert("내려받을 노래가 없습니다."); return; }
 
-    const list = sortSongList([...songs]);
-    const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-    const header = ['가수', '제목', '장르', '난이도'].map(q).join(',');
-    const rows = list.map(song => [
-      (song.artist || "").trim(),
-      (song.title || "").trim(),
-      song.genre ? song.genre.trim() : "기타",
-      song.difficulty || 3
-    ].map(q).join(','));
+    const header = ['가수', '제목', '장르', '난이도'];
+    const rows = sortSongList([...songs]).map(song => [
+      String(song.artist || "").trim(),
+      String(song.title || "").trim(),
+      song.genre ? String(song.genre).trim() : "기타",
+      Number(song.difficulty) || 3
+    ]);
 
     const d = new Date(), p = n => String(n).padStart(2, '0');
-    const fileName = `노래책_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.csv`;
+    const baseName = `노래책_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 
-    // BOM(\uFEFF): 엑셀에서 열었을 때 한글이 깨지지 않도록
-    const blob = new Blob(["\uFEFF" + [header, ...rows].join("\r\n")], { type: 'text/csv;charset=utf-8;' });
+    if (format === 'xlsx') {
+      let XLSX;
+      try { XLSX = await loadXLSXLib(); }
+      catch (e) { alert(e.message); return; }
+
+      const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+      // 칸 너비를 내용 길이에 맞춘다 (한글은 영문보다 넓어서 2칸으로 계산)
+      const textWidth = s => [...String(s)].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+      ws['!cols'] = header.map((h, c) => ({
+        wch: Math.min(50, rows.reduce((m, r) => Math.max(m, textWidth(r[c])), textWidth(h)) + 2)
+      }));
+      ws['!autofilter'] = { ref: ws['!ref'] };   // 머리줄에 필터(정렬) 버튼
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '노래책');
+      XLSX.writeFile(wb, `${baseName}.xlsx`);
+      return;
+    }
+
+    // CSV: BOM(﻿)을 붙여 엑셀에서 열었을 때 한글이 깨지지 않도록
+    const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const csv = [header, ...rows].map(r => r.map(q).join(',')).join("\r\n");
+    const blob = new Blob(["﻿" + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = fileName;
+    a.download = `${baseName}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
